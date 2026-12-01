@@ -2274,6 +2274,13 @@ select.champ option {
   gap: 10px;
 }
 
+.reunion-vide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
 .reunion-barre {
   display: flex;
   flex-wrap: wrap;
@@ -2519,6 +2526,8 @@ select.champ option {
   .reunion-actions { width: 100%; }
   .reunion-actions .btn,
   .import-actions .btn { flex: 1; }
+  .reunion-vide-actions { width: 100%; }
+  .reunion-vide-actions .btn { width: 100%; }
   .reunion-pied .btn { width: 100%; }
   .import { padding: 16px 16px 18px; }
 }

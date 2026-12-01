@@ -70,7 +70,7 @@ Remplacer `contenu/propositions.json`, lancer `npm run verifier`, puis commit et
 - Retours à la ligne en `\n` ; espaces et alinéas conservés à l'identique.
 - Champs vides omis plutôt que laissés à `""`.
 - Si le fichier est mal formé ou qu'un champ obligatoire manque, le site l'indique en haut de la page (numéro et titre de la proposition, champ en cause) et affiche les autres propositions normalement.
-- Salves : la salve en cours est le plus grand numéro présent dans le fichier. Une nouvelle salve prend le numéro suivant ; ne jamais changer la salve d'une proposition existante.
+- Salves : la salve en cours est le plus grand numéro présent dans le registre (fichier et propositions ajoutées à la main). Une nouvelle salve prend le numéro suivant ; ne jamais changer la salve d'une proposition existante. Depuis le site, « Nouvelle salve » (vue Réunion) ouvre la suivante.
 
 | Onglet | Contenu |
 | --- | --- |
@@ -101,6 +101,13 @@ Le bouton « Réunion » de l'en-tête (à côté de « ? » et de « Palette »
 - Limite : une décision de départ (`netlify/decisions-initiales.mjs`) ne s'annule pas, comme ailleurs sur le site. Un message l'indique ; on peut voter l'inverse ou passer par la fiche.
 - En haut : le nombre de oui, de non et de propositions restantes dans la liste affichée. En bas : « Copier le résultat pour Discord » (`✅` validée, `❌` refusée, `⬜` pas encore votée, puis le total), avec un avertissement au-delà de 2 000 caractères.
 - Seules exceptions aux palettes : le vert (`#15803D`) et le rouge (`#D92D20`) d'un vote coché, sur le bouton et la bordure de la carte.
+
+### Ouvrir une nouvelle salve
+
+« Nouvelle salve », dans la vue Réunion, ouvre la salve suivante sans passer par le fichier : la vue se vide, et tout ce qui est importé ou ajouté ensuite y est rangé. Les propositions des salves précédentes restent sous « Toutes les non traitées », dans le Récapitulatif et dans les Archives.
+
+- Tant qu'elle est vide, la salve ouverte n'existe que sur l'appareil qui l'a ouverte (mémorisée dans le navigateur) ; « Revenir à la salve N » l'abandonne. Dès qu'une proposition y est ajoutée, elle devient la salve en cours pour tout le monde, puisque la salve en cours reste le plus grand numéro du registre.
+- Dans le formulaire « Ajouter une proposition », saisir le numéro suivant dans le champ « Salve » a le même effet.
 
 ### Importer des propositions en lot
 

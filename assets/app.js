@@ -1,7 +1,7 @@
 import { diffTextes } from './diff.js';
 import {
-  CHANGEMENTS_MAX, EFFETS, TEXTES, analyserRegistre, ecrireImport, formeCanonique, lireImport, sansAccents,
-  validerProposition,
+  CHANGEMENTS_MAX, EFFETS, SALVE_MAX, TEXTES, analyserRegistre, ecrireImport, formeCanonique, lireImport,
+  sansAccents, validerProposition,
 } from './registre.js';
 
 const STATUTS = {
@@ -67,6 +67,7 @@ const CLES = {
   vues: 'liaison-maya:vues',
   accueil: 'liaison-maya:accueil-ferme',
   brouillon: 'liaison-maya:brouillon-ajout',
+  salve: 'liaison-maya:salve-ouverte',
 };
 
 const TITRES = {
@@ -134,6 +135,8 @@ const etat = {
   vues: lireVues(),
   accueil: lire(CLES.accueil) !== '1',
   palette: lirePalette(),
+  // Salve ouverte depuis le site (« Nouvelle salve »), tant qu'aucune proposition n'y figure encore.
+  salveOuverte: lireSalveOuverte(),
 };
 
 const toast = { minuteur: null, annuler: null };
@@ -272,9 +275,50 @@ function aRediscuter() {
     });
 }
 
-// Salve en cours : le plus grand numéro de salve du fichier (une proposition sans « salve » compte pour la salve 1).
-function salveCourante() {
+// Plus grand numéro de salve du registre (une proposition sans « salve » compte pour la salve 1).
+function salveRegistre() {
   return etat.propositions.reduce((max, p) => Math.max(max, p.salve), 1);
+}
+
+// Une salve ouverte par « Nouvelle salve » n'existe que sur cet appareil tant qu'elle est vide : c'est la
+// suivante du registre. Dès qu'une proposition y est ajoutée, elle devient la salve en cours pour tout le monde.
+function salveOuverteVide() {
+  return etat.salveOuverte === salveRegistre() + 1;
+}
+
+// Salve en cours : la salve ouverte depuis le site si elle est encore vide, sinon la plus grande du registre.
+function salveCourante() {
+  return salveOuverteVide() ? etat.salveOuverte : salveRegistre();
+}
+
+function lireSalveOuverte() {
+  const valeur = Number(lire(CLES.salve));
+  return Number.isInteger(valeur) && valeur >= 2 && valeur <= SALVE_MAX ? valeur : null;
+}
+
+function ouvrirSalve() {
+  if (etat.chargement || salveOuverteVide() || salveRegistre() >= SALVE_MAX) return;
+  const salve = salveRegistre() + 1;
+  etat.salveOuverte = salve;
+  ecrire(CLES.salve, String(salve));
+  etat.reunion.portee = 'salve';
+  if (etat.ajout?.cible === 'nouveau' && estVide(etat.ajout.champs)) etat.ajout = null; // le formulaire vierge reprendra la nouvelle salve
+  rendre({ garderPosition: true });
+  afficherToast(`Salve ${salve} ouverte : elle est vide, ajoutez-y vos propositions.`, { annuler: fermerSalveOuverte });
+}
+
+// Retour à la salve précédente, possible tant que la salve ouverte est vide.
+function fermerSalveOuverte() {
+  if (!salveOuverteVide()) return;
+  etat.salveOuverte = null;
+  try {
+    localStorage.removeItem(CLES.salve);
+  } catch {
+    /* stockage indisponible : rien à effacer */
+  }
+  if (etat.ajout?.cible === 'nouveau' && estVide(etat.ajout.champs)) etat.ajout = null;
+  rendre({ garderPosition: true });
+  afficherToast(`Retour à la salve ${salveCourante()}.`);
 }
 
 // Liste du Récapitulatif : tout sauf les traitées et les refusées, quelle que soit la salve.
@@ -1222,6 +1266,7 @@ function vueReunion() {
         <h1>Réunion</h1>
       </div>
       <div class="reunion-actions">
+        ${salveOuverteVide() || salveRegistre() >= SALVE_MAX ? '' : `<button type="button" class="btn" data-action="nouvelle-salve"${imp.envoi ? ' disabled' : ''}>Nouvelle salve</button>`}
         <button type="button" class="btn" data-action="ouvrir-import" aria-expanded="${imp.ouvert}"${imp.envoi ? ' disabled' : ''}>${ICONES.plus}<span>Importer</span></button>
         <button type="button" class="btn" data-action="fermer-reunion">${ICONES.fermer}<span>Fermer</span></button>
       </div>
@@ -1237,6 +1282,16 @@ function vueReunion() {
         ${chiffre('oui', oui, 'oui')}${chiffre('non', non, 'non')}${chiffre('restantes', restantes, restantes > 1 ? 'restantes' : 'restante')}
       </p>
     </div>`;
+
+  if (!liste.length && portee === 'salve' && salveOuverteVide()) {
+    const actions = `
+      <div class="reunion-vide-actions">
+        ${imp.ouvert ? '' : `<button type="button" class="btn btn--plein" data-action="ouvrir-import">${ICONES.plus}<span>Importer des propositions</span></button>`}
+        <a class="btn" href="#/ajouter">Ajouter une proposition</a>
+        <button type="button" class="btn" data-action="fermer-salve"${imp.envoi ? ' disabled' : ''}>Revenir à la salve ${salve - 1}</button>
+      </div>`;
+    return `<div class="reunion">${tete}${panneauImport()}${barre}${vide(`La salve ${salve} est ouverte et vide.`, 'Importez ou ajoutez vos propositions : elles y seront rangées. Les propositions des salves précédentes restent sous « Toutes les non traitées ».', actions)}</div>`;
+  }
 
   if (!liste.length) {
     const titre = portee === 'salve' ? `Aucune proposition à voter dans la salve ${salve}.` : 'Aucune proposition à voter.';
@@ -1713,7 +1768,7 @@ function formulaireAjout(ajout) {
           ${ligne('article', 'Article', { texteAide: 'Sous la forme « Article 12 : ». Facultatif pour un décret.', attributs: 'autocomplete="off" spellcheck="false"' })}
         </div>
         <div class="champ-ligne champ-ligne--etroite">
-          ${ligne('salve', 'Salve', { type: 'text', texteAide: `Salve en cours : ${salveCourante()}.`, attributs: 'inputmode="numeric" autocomplete="off"' })}
+          ${ligne('salve', 'Salve', { type: 'text', texteAide: `Salve en cours : ${salveCourante()}. Pour ouvrir une nouvelle salve, saisissez ${Math.min(salveRegistre() + 1, SALVE_MAX)}.`, attributs: 'inputmode="numeric" autocomplete="off"' })}
           <div class="champ-groupe champ-groupe--case">
             <label class="case">
               <input type="checkbox" id="ajout-urgent" name="urgent" data-champ="urgent"${c.urgent ? ' checked' : ''} aria-describedby="message-urgent">
@@ -2398,6 +2453,10 @@ function surClic(e) {
   } else if (action === 'portee-reunion') {
     etat.reunion.portee = el.dataset.mode === 'toutes' ? 'toutes' : 'salve';
     rendre({ garderPosition: true });
+  } else if (action === 'nouvelle-salve') {
+    ouvrirSalve();
+  } else if (action === 'fermer-salve') {
+    fermerSalveOuverte();
   } else if (action === 'fermer-reunion') {
     location.hash = etat.avantReunion || '#/';
   } else if (action === 'copier-reunion') {
