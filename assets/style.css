@@ -2245,6 +2245,289 @@ select.champ option {
   font-size: 13.5px;
 }
 
+/* Réunion : vote du staff en partage d'écran. Tout suit la palette, sauf le vert et le rouge francs
+   d'un vote coché (bouton plein, bordure de la carte). */
+
+.bouton-reunion { text-decoration: none; }
+.bouton-reunion .icone { width: 16px; height: 16px; }
+
+.bouton-entete[aria-current="page"] {
+  border-color: var(--accent);
+  background: var(--accent-teinte);
+  color: var(--accent);
+}
+
+.reunion {
+  --vote-oui: #15803D;
+  --vote-non: #D92D20;
+  --vote-encre: #FFFFFF;
+}
+
+.reunion-tete {
+  align-items: center;
+  margin-bottom: 24px;
+}
+
+.reunion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.reunion-barre {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 32px;
+  margin-bottom: 32px;
+  padding-block: 14px;
+  border-block: 1px solid var(--border-strong);
+}
+
+.reunion-bilan {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+}
+
+.bilan {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.bilan-nombre {
+  font: 500 40px/1 var(--mono);
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.bilan-libelle {
+  color: var(--muted);
+  font: 500 13px/1.4 var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.bilan--oui .bilan-nombre { color: var(--st-validee-texte); }
+.bilan--non .bilan-nombre { color: var(--st-refusee-texte); }
+
+.reunion-groupe + .reunion-groupe { margin-top: 40px; }
+.reunion-groupe .section-tete h2 { font-size: 14px; }
+
+.votes {
+  display: grid;
+  gap: 14px;
+}
+
+.vote {
+  display: grid;
+  grid-template-columns: minmax(104px, 148px) minmax(0, 1fr) minmax(104px, 148px);
+  grid-template-areas: "oui corps non";
+  min-height: 124px;
+  overflow: hidden;
+  border: 2px solid var(--border-strong);
+  border-radius: var(--radius-grand);
+  background: var(--surface);
+  transition: border-color var(--duree) var(--ease);
+}
+
+.vote--oui { border-color: var(--vote-oui); }
+.vote--non { border-color: var(--vote-non); }
+
+.vote-corps {
+  grid-area: corps;
+  display: grid;
+  align-content: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 18px 24px;
+  overflow-wrap: anywhere;
+}
+
+.vote-titre {
+  font-size: clamp(1.25rem, 1.05rem + 0.8vw, 1.625rem);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.vote-article {
+  color: var(--muted);
+  font-size: 16px;
+}
+
+.vote-resume {
+  max-width: 72ch;
+  font-size: 18px;
+  line-height: 1.5;
+}
+
+.vote-statut { display: flex; }
+
+.vote-bouton {
+  display: grid;
+  place-items: center;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 0;
+  background: var(--surface-2);
+  color: var(--text);
+  font: 600 clamp(1.5rem, 1.2rem + 1vw, 2rem)/1 var(--font);
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: background-color var(--duree) var(--ease), color var(--duree) var(--ease);
+}
+
+.vote-bouton--oui { grid-area: oui; border-right: 1px solid var(--border-strong); }
+.vote-bouton--non { grid-area: non; border-left: 1px solid var(--border-strong); }
+.vote-bouton:hover:not(:disabled):not([aria-pressed="true"]) { background: var(--surface-3); }
+.vote-bouton:focus-visible { outline-offset: -5px; }
+.vote-bouton:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.vote-bouton--oui[aria-pressed="true"] {
+  border-color: var(--vote-oui);
+  background: var(--vote-oui);
+  color: var(--vote-encre);
+}
+
+.vote-bouton--non[aria-pressed="true"] {
+  border-color: var(--vote-non);
+  background: var(--vote-non);
+  color: var(--vote-encre);
+}
+
+.vote-bouton[aria-pressed="true"]:focus-visible { outline-color: var(--vote-encre); }
+
+.reunion-pied {
+  margin-top: 44px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border-strong);
+}
+
+.reunion-apercu {
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.reunion-apercu summary,
+.import-format summary {
+  width: fit-content;
+  min-height: 32px;
+  cursor: pointer;
+}
+
+.reunion-texte,
+.import-format pre {
+  margin: 8px 0 0;
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text);
+  font: 400 14px/1.6 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.import {
+  margin-bottom: 32px;
+  padding: 20px 22px 22px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-grand);
+  background: var(--surface);
+}
+
+.import-aide {
+  max-width: 84ch;
+  margin-block: 10px 8px;
+  color: var(--muted);
+  font-size: 14.5px;
+}
+
+.import-format {
+  margin-bottom: 16px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.import-zone { min-height: 280px; }
+
+.import-compte {
+  margin-top: 14px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.import-detail {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.import-problemes,
+.import-remarques {
+  margin-top: 12px;
+  font-size: 14.5px;
+  overflow-wrap: anywhere;
+}
+
+.import-problemes { color: var(--st-refusee-texte); }
+.import-remarques { color: var(--st-rediscuter-texte); }
+.import-problemes p,
+.import-remarques p { font-weight: 500; }
+
+.import-problemes li,
+.import-remarques li {
+  margin-top: 4px;
+  padding-left: 14px;
+  border-left: 2px solid currentColor;
+}
+
+.import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+/* Téléphone : le texte passe au-dessus, OUI et NON côte à côte en dessous.
+   Dans l'en-tête, Palette et Réunion se réduisent à leur icône pour laisser sa place au nom du site. */
+@media (max-width: 599px) {
+  .bouton-palette,
+  .bouton-reunion { width: 44px; padding: 0; }
+  .bouton-palette span,
+  .bouton-reunion span { display: none; }
+
+  .vote {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: "corps corps" "oui non";
+    min-height: 0;
+  }
+
+  .vote-corps { padding: 16px 16px 18px; }
+
+  .vote-bouton {
+    min-height: 64px;
+    border-top: 1px solid var(--border-strong);
+  }
+
+  .vote-bouton--non { border-left: 0; }
+  .vote-resume { font-size: 16.5px; }
+  .bilan-nombre { font-size: 32px; }
+  .reunion-bilan { gap: 8px 20px; }
+  .reunion-actions { width: 100%; }
+  .reunion-actions .btn,
+  .import-actions .btn { flex: 1; }
+  .reunion-pied .btn { width: 100%; }
+  .import { padding: 16px 16px 18px; }
+}
+
+@media (max-width: 340px) {
+  .entete-actions { gap: 4px; }
+  .entete-actions .bouton-entete { min-width: 40px; width: 40px; }
+}
+
 /* États vides et chargement */
 
 .vide {

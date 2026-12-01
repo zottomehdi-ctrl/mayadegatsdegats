@@ -56,7 +56,7 @@ Remplacer `contenu/propositions.json`, lancer `npm run verifier`, puis commit et
 | --- | --- | --- |
 | `id` | oui | Clé interne en slug (minuscules, chiffres, tirets), unique, jamais affichée. Ne jamais la modifier ni la réutiliser : les décisions y sont rattachées. Une proposition ajoutée à la main puis exportée garde son id `M-12`. |
 | `titre` | oui | Titre court. |
-| `texte` | oui | `Code pénal`, `Code de procédure pénale`, `Code de police`, `Code de la route`, `Code du travail`, `Code civil`, `Code électoral`, `Constitution`, `Décret` ou `Autre`. |
+| `texte` | oui | `Code pénal`, `Code de procédure pénale`, `Code de police`, `Code de la route`, `Code du travail`, `Code civil`, `Code électoral`, `Constitution`, `Règlement serveur`, `Règlement illégal`, `Décret` ou `Autre`. |
 | `article` | oui, sauf pour un décret | Sous la forme « Article 12 : », ou « Article Préambule : » pour une partie non numérotée. |
 | `urgent` | non | `true` ou `false` (faux par défaut). |
 | `salve` | non | Numéro de la salve : nombre entier supérieur ou égal à 1, sans guillemets (1 par défaut). Sert seulement à grouper les Archives et à afficher la salve en cours. |
@@ -90,6 +90,40 @@ L'onglet « Ajouter » (ou le bouton « Ajouter une proposition » du Récapitul
 - « Exporter en JSON » copie les propositions ajoutées à la main au format exact du fichier. Collez-les dans `contenu/propositions.json` en gardant leur id (leurs décisions suivent), contrôlez avec `npm run verifier`, puis publiez : la version du fichier remplace alors celle ajoutée à la main.
 - Pour contrôler un export avant de le coller : `npm run verifier -- export.json`.
 - Limites : 200 propositions ajoutées à la main, longueur maximale par champ, tout champ inconnu est refusé.
+
+## Réunion (vote du staff)
+
+Le bouton « Réunion » de l'en-tête (à côté de « ? » et de « Palette ») ouvre `#/reunion`, une vue simplifiée pour les réunions en vocal avec partage d'écran. « Fermer » ramène à la page ouverte juste avant.
+
+- La vue montre les propositions de la salve en cours, sauf les traitées ; le sélecteur passe à « Toutes les non traitées ». Elles sont groupées par texte, comme dans le Récapitulatif.
+- Une carte par proposition : OUI à gauche, NON à droite, et au milieu le titre (lien vers la fiche), l'article, le résumé s'il existe et le statut. Sous 600 px, le texte passe au-dessus et les deux boutons côte à côte en dessous.
+- OUI enregistre « Validée », NON « Refusée », par le même envoi à `/api/decisions` que le reste du site (sans commentaire). Un second clic sur le bouton coché annule la décision, par la même annulation que le bouton « Annuler » du site : la proposition reprend le statut qu'elle avait avant, ou « En attente ». Passer de OUI à NON pendant la réunion annule d'abord le premier vote, pour que l'annulation suivante ramène au statut d'avant la réunion.
+- Limite : une décision de départ (`netlify/decisions-initiales.mjs`) ne s'annule pas, comme ailleurs sur le site. Un message l'indique ; on peut voter l'inverse ou passer par la fiche.
+- En haut : le nombre de oui, de non et de propositions restantes dans la liste affichée. En bas : « Copier le résultat pour Discord » (`✅` validée, `❌` refusée, `⬜` pas encore votée, puis le total), avec un avertissement au-delà de 2 000 caractères.
+- Seules exceptions aux palettes : le vert (`#15803D`) et le rouge (`#D92D20`) d'un vote coché, sur le bouton et la bordure de la carte.
+
+### Importer des propositions en lot
+
+« Importer » ouvre une zone où coller du texte. Le panneau affiche « X propositions détectées » et ce qui reste à corriger ; « Ajouter » les crée « En attente » dans la salve en cours, par le même envoi que « Ajouter une proposition » (`/api/propositions`, action `ajouter`, avec `importee: true`).
+
+```
+# Règlement illégal
+## Titre de la proposition
+Article : 12
+Texte de la proposition, sur une ou plusieurs lignes.
+
+## Autre proposition
+Texte.
+
+# Code pénal
+## Titre
+Texte.
+```
+
+- « # » donne le texte concerné (l'un des textes du tableau plus haut), « ## » ouvre une proposition, « Article : » est facultatif (première ligne sous le titre) ; toutes les autres lignes forment le texte, retours à la ligne compris. Il est enregistré dans `apres` et affiché sous « Texte de la proposition ».
+- Une proposition importée n'a d'obligatoire que son titre et son texte concerné. Sa fiche n'affiche que les rubriques qu'elle a. Elle se comporte ensuite comme une proposition ajoutée à la main : modifiable et supprimable tant qu'aucune décision n'a été prise, exportable en JSON.
+- Avant de l'intégrer à `contenu/propositions.json`, il faut la compléter (résumé, changements, pourquoi, article) : `npm run verifier` signale ce qui manque.
+- Si l'import s'arrête en chemin (erreur du service), les propositions déjà ajoutées quittent la zone : relancer « Ajouter » ne crée pas de doublon.
 
 ## Palettes
 

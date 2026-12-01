@@ -11,6 +11,8 @@ export const TEXTES = [
   'Code civil',
   'Code électoral',
   'Constitution',
+  'Règlement serveur',
+  'Règlement illégal',
   'Décret',
   'Autre',
 ];
@@ -136,7 +138,10 @@ export function analyserRegistre(source) {
 // - proposition : la même, seulement s'il n'y a aucune erreur.
 // Avec { manuelle: true } (proposition ajoutée à la main, contrôlée par le formulaire et par le serveur) :
 // l'id est facultatif (attribué par le serveur), tout champ inconnu est refusé et les longueurs sont limitées.
-export function validerProposition(brut, { numero = 1, manuelle = false } = {}) {
+// Avec { importee: true } en plus (proposition importée en lot depuis la vue Réunion) : seuls le titre et
+// le texte concerné sont obligatoires ; l'article, le résumé, les changements, le pourquoi et le texte
+// proposé peuvent manquer. Un champ présent reste contrôlé comme les autres.
+export function validerProposition(brut, { numero = 1, manuelle = false, importee = false } = {}) {
   const erreurs = [];
   const remarques = [];
   const titreBrut = brut && typeof brut === 'object' && typeof brut.titre === 'string' ? brut.titre.trim() : '';
@@ -225,7 +230,7 @@ export function validerProposition(brut, { numero = 1, manuelle = false } = {}) 
   // article : obligatoire sauf pour un décret
   let article = '';
   if (brut.article === undefined || brut.article === null || brut.article === '') {
-    if (texteConcerne && texteConcerne !== 'Décret') {
+    if (texteConcerne && texteConcerne !== 'Décret' && !importee) {
       erreur('article', 'il manque le champ « article » (par exemple « Article 12 : »).', 'Indiquez l\'article, par exemple « Article 12 : ». Il n\'est facultatif que pour un décret.');
     }
   } else if (typeof brut.article !== 'string' && typeof brut.article !== 'number') {
@@ -259,13 +264,13 @@ export function validerProposition(brut, { numero = 1, manuelle = false } = {}) 
     }
   }
 
-  const resume = lireTexte('resume', { obligatoire: true, aide: 'Résumez le changement en une phrase.' });
+  const resume = lireTexte('resume', { obligatoire: !importee, aide: 'Résumez le changement en une phrase.' });
 
   // changements : 1 à 4 points
   let changements = [];
   const AIDE_CHANGEMENTS = 'Indiquez au moins un point concret.';
   if (brut.changements === undefined || brut.changements === null || brut.changements === '') {
-    erreur('changements', 'il manque le champ « changements » (1 à 4 points).', AIDE_CHANGEMENTS);
+    if (!importee) erreur('changements', 'il manque le champ « changements » (1 à 4 points).', AIDE_CHANGEMENTS);
   } else if (typeof brut.changements === 'string' && !manuelle) {
     remarque('changements', '« changements » doit être une liste de points entre crochets [ ].');
     changements = [brut.changements.trim()].filter(Boolean);
@@ -283,14 +288,14 @@ export function validerProposition(brut, { numero = 1, manuelle = false } = {}) 
     erreur('changements', '« changements » doit être une liste de points entre crochets [ ].', AIDE_CHANGEMENTS);
   }
   if (Array.isArray(brut.changements) || typeof brut.changements === 'string') {
-    if (!changements.length && !enErreur('changements')) erreur('changements', '« changements » doit contenir au moins un point.', AIDE_CHANGEMENTS);
+    if (!changements.length && !enErreur('changements') && !importee) erreur('changements', '« changements » doit contenir au moins un point.', AIDE_CHANGEMENTS);
     if (changements.length > CHANGEMENTS_MAX) {
       if (manuelle) erreur('changements', `« changements » contient ${changements.length} points ; ${CHANGEMENTS_MAX} au plus.`, `${CHANGEMENTS_MAX} points au plus.`);
       else remarque('changements', `« changements » contient ${changements.length} points ; ${CHANGEMENTS_MAX} au plus sont conseillés.`);
     }
   }
 
-  const pourquoi = lireTexte('pourquoi', { obligatoire: true, aide: 'Expliquez pourquoi en quelques lignes.' });
+  const pourquoi = lireTexte('pourquoi', { obligatoire: !importee, aide: 'Expliquez pourquoi en quelques lignes.' });
 
   // effets en jeu : sous-champs facultatifs
   const effets = [];
@@ -326,7 +331,7 @@ export function validerProposition(brut, { numero = 1, manuelle = false } = {}) 
   // avant / après : les espaces et alinéas sont conservés tels quels
   const avant = lireTexte('avant', { garderEspaces: true });
   const apres = lireTexte('apres', { garderEspaces: true });
-  if (!apres.trim() && !avant.trim() && !enErreur('apres')) {
+  if (!apres.trim() && !avant.trim() && !enErreur('apres') && !importee) {
     erreur('apres', 'il manque le champ « apres » (le texte proposé).', 'Indiquez le texte proposé. Pour une abrogation, remplissez seulement le texte actuel.');
   }
 
@@ -363,6 +368,7 @@ export function validerProposition(brut, { numero = 1, manuelle = false } = {}) 
 
 // Forme d'une proposition vérifiée, telle qu'elle s'écrit dans contenu/propositions.json :
 // champs dans l'ordre du fichier, champs vides omis, « urgent » seulement s'il est vrai.
+// (Le résumé, les changements et le pourquoi ne manquent que pour une proposition importée en lot.)
 export function formeCanonique(p) {
   const objet = {};
   if (p.id) objet.id = p.id;
@@ -371,13 +377,113 @@ export function formeCanonique(p) {
   objet.texte = p.texte;
   if (p.article) objet.article = p.article;
   if (p.urgent) objet.urgent = true;
-  objet.resume = p.resume;
-  objet.changements = [...p.changements];
-  objet.pourquoi = p.pourquoi;
+  if (p.resume) objet.resume = p.resume;
+  if (p.changements.length) objet.changements = [...p.changements];
+  if (p.pourquoi) objet.pourquoi = p.pourquoi;
   if (p.effets.length) objet.effets = Object.fromEntries(p.effets.map(([cle, , texte]) => [cle, texte]));
   if (p.avant) objet.avant = p.avant;
   if (p.apres) objet.apres = p.apres;
   return objet;
+}
+
+// Import en lot (vue Réunion) : lit un texte collé, au format
+//
+//   # Règlement illégal
+//   ## Titre de la proposition
+//   Article : 12
+//   Texte de la proposition, sur une ou plusieurs lignes.
+//
+// « # » donne le texte concerné, « ## » ouvre une proposition, « Article : » est facultatif (première
+// ligne sous le titre), toutes les autres lignes forment le texte proposé, retours à la ligne compris.
+// Renvoie { propositions, problemes, remarques } : les propositions au format du fichier (sans id),
+// prêtes pour l'ajout en mode « importée » ; un problème bloque l'import, une remarque non.
+export function lireImport(source, { salve = 1 } = {}) {
+  const lignes = String(source ?? '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
+  const propositions = [];
+  const problemes = [];
+  const remarques = [];
+  let texte = null; // { nom, connu }
+  let courante = null; // { ligne, titre, article, corps: [], enTete }
+  let horsProposition = false;
+
+  const fermer = () => {
+    if (!courante) return;
+    const { ligne, titre, article, corps } = courante;
+    courante = null;
+    while (corps.length && !corps[0].trim()) corps.shift();
+    while (corps.length && !corps[corps.length - 1].trim()) corps.pop();
+    const nom = `Ligne ${ligne}${titre ? ` (« ${titre} »)` : ''}`;
+    if (!texte) {
+      problemes.push(`${nom} : aucun texte concerné. Ajoutez une ligne « # Nom du texte » avant cette proposition.`);
+      return;
+    }
+    if (!texte.connu) return; // le texte inconnu est déjà signalé, une fois
+    const brut = { salve, texte: texte.connu };
+    if (titre) brut.titre = titre;
+    if (article) brut.article = article;
+    if (corps.length) brut.apres = corps.join('\n');
+    const resultat = validerProposition(brut, { numero: propositions.length + 1, manuelle: true, importee: true });
+    remarques.push(...resultat.remarques.map((r) => `${nom} : ${r.aide.replace(/^Ligne (\d+) :/, 'ligne $1 du texte :')}`));
+    if (resultat.erreurs.length) {
+      problemes.push(...resultat.erreurs.map((e) => `${nom} : ${e.champ === 'titre' && !titre ? 'il manque le titre après « ## ».' : e.aide}`));
+      return;
+    }
+    propositions.push(brut);
+  };
+
+  lignes.forEach((ligne, index) => {
+    const numero = index + 1;
+    const titre = ligne.match(/^[ \t]*##(?!#)(.*)$/);
+    const section = titre ? null : ligne.match(/^[ \t]*#(?!#)(.*)$/);
+    if (section) {
+      fermer();
+      horsProposition = false;
+      const nom = section[1].trim();
+      const connu = TEXTES.find((t) => sansAccents(t) === sansAccents(nom)) ?? '';
+      texte = { nom, connu };
+      if (!connu) {
+        problemes.push(`Ligne ${numero} : ${nom ? `texte inconnu « ${nom} »` : 'il manque le nom du texte après « # »'}. Textes possibles : ${TEXTES.join(', ')}.`);
+      }
+    } else if (titre) {
+      fermer();
+      horsProposition = false;
+      courante = { ligne: numero, titre: titre[1].trim(), article: '', corps: [], enTete: true };
+    } else if (courante) {
+      const article = courante.enTete ? ligne.match(/^[ \t]*Article[ \t]*:(.*)$/i) : null;
+      if (article) {
+        courante.article = normaliserArticle(article[1]);
+        courante.enTete = false;
+      } else {
+        if (ligne.trim()) courante.enTete = false;
+        courante.corps.push(ligne);
+      }
+    } else if (ligne.trim() && !horsProposition) {
+      horsProposition = true; // une seule mention par passage hors proposition
+      problemes.push(`Ligne ${numero} : ce texte n'appartient à aucune proposition. Ajoutez une ligne « ## Titre » avant.`);
+    }
+  });
+  fermer();
+
+  return { propositions, problemes, remarques };
+}
+
+// L'inverse de lireImport : remet des propositions au format du texte collé
+// (celles qui restent à ajouter quand un import s'arrête en chemin).
+export function ecrireImport(propositions) {
+  const blocs = [];
+  let texte = null;
+  for (const p of propositions) {
+    const lignes = [];
+    if (p.texte !== texte) {
+      texte = p.texte;
+      lignes.push(`# ${texte}`);
+    }
+    lignes.push(`## ${p.titre}`);
+    if (p.article) lignes.push(`Article : ${p.article.replace(/^Article /, '').replace(/ :$/, '')}`);
+    if (p.apres) lignes.push(p.apres);
+    blocs.push(lignes.join('\n'));
+  }
+  return blocs.join('\n\n');
 }
 
 // Découpe une liste JSON mal formée en éléments de premier niveau, pour lire

@@ -1,6 +1,7 @@
 import { diffTextes } from './diff.js';
 import {
-  CHANGEMENTS_MAX, EFFETS, TEXTES, analyserRegistre, formeCanonique, sansAccents, validerProposition,
+  CHANGEMENTS_MAX, EFFETS, TEXTES, analyserRegistre, ecrireImport, formeCanonique, lireImport, sansAccents,
+  validerProposition,
 } from './registre.js';
 
 const STATUTS = {
@@ -13,7 +14,7 @@ const STATUTS = {
 const ORDRE_STATUTS = ['attente', 'validee', 'traitee', 'refusee', 'rediscuter'];
 // Statuts rangés dans « Archives », et retirés de la liste du Récapitulatif.
 const ARCHIVABLES = ['traitee', 'refusee'];
-const GROUPES = ['Code pénal', 'Code de procédure pénale', 'Code de police', 'Code de la route', 'Code du travail', 'Code civil', 'Code électoral', 'Constitution', 'Décrets', 'Autre'];
+const GROUPES = ['Code pénal', 'Code de procédure pénale', 'Code de police', 'Code de la route', 'Code du travail', 'Code civil', 'Code électoral', 'Constitution', 'Règlement serveur', 'Règlement illégal', 'Décrets', 'Autre'];
 
 const DECISIONS = {
   validee: {
@@ -74,6 +75,7 @@ const TITRES = {
   valides: 'Textes validés',
   archives: 'Archives',
   ajouter: 'Ajouter',
+  reunion: 'Réunion',
 };
 
 const DELAI_ANNULATION = 5000;
@@ -123,6 +125,11 @@ const etat = {
   enCours: null,
   brouillons: {},
   derniereListe: '#/',
+  // Vue Réunion : page à retrouver avec « Fermer », liste affichée, votes de la session (id -> date de la
+  // décision prise ici, pour revenir au statut d'avant) et panneau d'import.
+  avantReunion: '#/',
+  dansReunion: false,
+  reunion: { portee: 'salve', votes: new Map(), import: { ouvert: false, source: '', envoi: false } },
   derniereVue: null,
   vues: lireVues(),
   accueil: lire(CLES.accueil) !== '1',
@@ -215,11 +222,13 @@ function assembler() {
   const manuelles = [];
   for (const entree of etat.manuelles.values()) {
     if (idsFichier.has(entree.proposition.id)) continue;
-    const { proposition } = validerProposition(entree.proposition, { numero: etat.fichier.length + manuelles.length + 1, manuelle: true });
+    const importee = entree.importee === true;
+    const { proposition } = validerProposition(entree.proposition, { numero: etat.fichier.length + manuelles.length + 1, manuelle: true, importee });
     if (!proposition) continue;
     manuelles.push(avecRecherche({
       ...proposition,
       manuelle: true,
+      importee,
       ajouteeLe: entree.ajouteeLe,
       modifieeLe: entree.modifieeLe ?? null,
       version: entree.modifieeLe ?? entree.ajouteeLe,
@@ -315,6 +324,7 @@ function lireRoute() {
   if (morceaux[0] === 'rediscuter') return { vue: 'rediscuter' };
   if (morceaux[0] === 'valides') return { vue: 'valides' };
   if (morceaux[0] === 'archives') return { vue: 'archives' };
+  if (morceaux[0] === 'reunion') return { vue: 'reunion' };
   if (morceaux[0] === 'ajouter') return { vue: 'ajouter', id: morceaux[1] ? decoder(morceaux[1]) : null };
   if (morceaux[0] === 'proposition' && morceaux[1]) return { vue: 'detail', id: decoder(morceaux[1]) };
   return { vue: 'recap' };
@@ -328,6 +338,11 @@ function rendre({ garderPosition = false } = {}) {
   const cle = `${route.vue}:${route.id ?? ''}`;
   const nouvelleVue = cle !== etat.derniereVue;
   if (route.vue !== 'detail' && !(route.vue === 'ajouter' && route.id)) etat.derniereListe = location.hash || '#/';
+  // « Fermer » de la vue Réunion ramène à la page ouverte juste avant d'y entrer
+  // (une fiche ouverte depuis la réunion ne compte pas).
+  if (route.vue === 'reunion') etat.dansReunion = true;
+  else if (route.vue !== 'detail' && !(route.vue === 'ajouter' && route.id)) etat.dansReunion = false;
+  if (!etat.dansReunion) etat.avantReunion = location.hash || '#/';
 
   let contenu;
   let titre = TITRES[route.vue];
@@ -337,6 +352,8 @@ function rendre({ garderPosition = false } = {}) {
     contenu = vueValides();
   } else if (route.vue === 'archives') {
     contenu = vueArchives();
+  } else if (route.vue === 'reunion') {
+    contenu = vueReunion();
   } else if (route.vue === 'ajouter') {
     titre = route.id ? 'Modifier une proposition' : 'Ajouter une proposition';
     contenu = vueAjouter(route.id);
@@ -455,6 +472,9 @@ function majNav(vue) {
     if (lien.dataset.vue === vue) lien.setAttribute('aria-current', 'page');
     else lien.removeAttribute('aria-current');
   });
+  const boutonReunion = document.querySelector('.bouton-reunion');
+  if (vue === 'reunion') boutonReunion?.setAttribute('aria-current', 'page');
+  else boutonReunion?.removeAttribute('aria-current');
   const compte = etat.chargement ? 0 : aRediscuter().length;
   const pastilleNav = document.getElementById('compte-rediscuter');
   pastilleNav.textContent = compte ? String(compte) : '';
@@ -689,7 +709,7 @@ function gestionManuelle(p) {
 }
 
 function lienRetour() {
-  const libelles = { '#/rediscuter': 'À rediscuter', '#/valides': 'Textes validés', '#/archives': 'Archives', '#/ajouter': 'Ajouter' };
+  const libelles = { '#/rediscuter': 'À rediscuter', '#/valides': 'Textes validés', '#/archives': 'Archives', '#/ajouter': 'Ajouter', '#/reunion': 'Réunion' };
   const libelle = libelles[etat.derniereListe] ?? 'Récapitulatif';
   return `<a class="retour" href="${esc(etat.derniereListe)}"><span aria-hidden="true">←</span> ${libelle}</a>`;
 }
@@ -710,13 +730,15 @@ function blocsProposition(p, niveau) {
   const effets = p.effets.length
     ? bloc('Effet en jeu', `<dl class="effets">${p.effets.map(([, libelle, texte]) => `<div class="effet"><dt>${libelle}</dt><dd>${esc(texte)}</dd></div>`).join('')}</dl>`)
     : '';
+  // Proposition importée en lot (vue Réunion) : une rubrique qu'elle n'a pas n'est pas affichée.
+  const absente = (rempli) => Boolean(p.importee) && !rempli;
   return `
     <div class="blocs">
-      ${bloc('En une phrase', `<p class="resume">${p.resume ? esc(p.resume) : aRemplir('Le changement, en une phrase.')}</p>`)}
-      ${bloc('Ce qui change', p.changements.length
+      ${absente(p.resume) ? '' : bloc('En une phrase', `<p class="resume">${p.resume ? esc(p.resume) : aRemplir('Le changement, en une phrase.')}</p>`)}
+      ${absente(p.changements.length) ? '' : bloc('Ce qui change', p.changements.length
         ? `<ul class="changements">${p.changements.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>`
         : `<p>${aRemplir('Les points concrets qui changent.')}</p>`)}
-      ${bloc('Pourquoi', `<p class="prose">${p.pourquoi ? esc(p.pourquoi) : aRemplir('La justification, en quelques lignes.')}</p>`)}
+      ${absente(p.pourquoi) ? '' : bloc('Pourquoi', `<p class="prose">${p.pourquoi ? esc(p.pourquoi) : aRemplir('La justification, en quelques lignes.')}</p>`)}
       ${effets}
       ${blocAvantApres(p, niveau)}
     </div>`;
@@ -741,6 +763,11 @@ function blocAvantApres(p, niveau) {
     const { avant } = diffHtml(p.avant, '');
     const abroge = p.article ? "L'article est abrogé." : 'Le texte est abrogé.';
     corps = `<div class="comparaison">${colonne('avant', 'Texte actuel', `<div class="corps">${avant}</div>`)}${colonne('apres', 'Texte proposé', `<p class="abroge">${abroge}</p>`)}</div>`;
+  } else if (p.importee) {
+    // Importée en lot : le texte collé est présenté tel quel, sans présumer d'un ajout ou d'une modification.
+    legende = '';
+    const texte = p.apres ? corpsHtml(p.apres) : aRemplir("Aucun texte n'accompagne cette proposition.");
+    corps = `<div class="comparaison comparaison--seule">${colonne('apres', 'Texte de la proposition', `<div class="corps">${texte}</div>`)}</div>`;
   } else {
     legende = '';
     const texte = p.apres ? corpsHtml(p.apres) : aRemplir('Le texte proposé s\'affichera ici.');
@@ -750,7 +777,7 @@ function blocAvantApres(p, niveau) {
   return `
     <section class="bloc bloc--large">
       <div class="bloc-tete">
-        <div class="bloc-tete-gauche"><${h} class="bloc-titre">Avant / Après</${h}>${article}</div>
+        <div class="bloc-tete-gauche"><${h} class="bloc-titre">${p.importee && !p.avant ? 'Texte importé' : 'Avant / Après'}</${h}>${article}</div>
         ${legende}
       </div>
       ${corps}
@@ -989,7 +1016,7 @@ function carteValide(p) {
   const article = p.article ? `<strong class="corps-article">${esc(p.article)}</strong>\n` : '';
   const texte = p.apres
     ? corpsHtml(p.apres)
-    : `<span class="abroge">${p.article ? "L'article est abrogé." : 'Le texte est abrogé.'}</span>`;
+    : `<span class="abroge">${texteAbsent(p)}</span>`;
   const alerte = longueur > LIMITE_DISCORD
     ? `<p class="alerte-discord">Ce texte fait ${longueur.toLocaleString('fr-FR')} caractères une fois mis en forme. Discord limite un message à 2 000 caractères (4 000 avec Nitro) : il faudra le publier en plusieurs messages.</p>`
     : '';
@@ -1083,10 +1110,17 @@ function carteArchive(p) {
         <span>${STATUTS[statut].libelle} le ${dateLongue(decision.date)}</span>
       </div>
       <h3 class="archive-titre"><a href="${lienFiche(p.id)}" class="lien-discret">${esc(p.titre)}</a></h3>
-      <p class="archive-resume">${esc(p.resume)}</p>
+      ${p.resume ? `<p class="archive-resume">${esc(p.resume)}</p>` : ''}
       ${commentaire}
       ${actions}
     </article>`;
+}
+
+// Sans texte proposé : une abrogation si un texte actuel existe ; sinon (proposition importée en lot,
+// sans texte), il n'y a simplement rien à publier.
+function texteAbsent(p) {
+  if (!p.avant) return "Aucun texte n'accompagne cette proposition.";
+  return p.article ? "L'article est abrogé." : 'Le texte est abrogé.';
 }
 
 // Rendu Discord : titre en gras, texte concerné, en-têtes d'articles en gras, mise en forme conservée.
@@ -1094,9 +1128,8 @@ function texteDiscord(p) {
   const decision = decisionDe(p.id);
   const lignes = [`**${echapperDiscord(p.titre)}**`, p.texte, ''];
   if (p.article) lignes.push(`**${echapperDiscord(p.article)}**`);
-  lignes.push(p.apres
-    ? formaterDiscord(p.apres)
-    : (p.article ? "L'article est abrogé." : 'Le texte est abrogé.'));
+  if (p.apres) lignes.push(formaterDiscord(p.apres));
+  else if (p.avant) lignes.push(texteAbsent(p));
   if (decision?.date) lignes.push('', `-# Texte validé le ${dateLongue(dateValidation(p.id))}`);
   return lignes.join('\n');
 }
@@ -1153,6 +1186,296 @@ async function copier(id, bouton) {
   clearTimeout(bouton.minuteur);
   bouton.minuteur = setTimeout(() => bouton.classList.remove('est-copie'), 2000);
   afficherToast('Texte copié, prêt à coller sur Discord.');
+}
+
+/* Réunion : vote du staff en partage d'écran. Une carte par proposition, OUI à gauche, NON à droite. */
+
+const VOTES = {
+  validee: { cle: 'oui', libelle: 'OUI', aria: 'Oui, valider', signe: '✅' },
+  refusee: { cle: 'non', libelle: 'NON', aria: 'Non, refuser', signe: '❌' },
+};
+
+// Liste affichée : la salve en cours, ou tout le registre ; jamais les propositions traitées.
+function propositionsReunion() {
+  const salve = salveCourante();
+  return etat.propositions.filter((p) => statutDe(p.id) !== 'traitee' && (etat.reunion.portee === 'toutes' || p.salve === salve));
+}
+
+function bilanReunion(liste) {
+  const oui = liste.filter((p) => statutDe(p.id) === 'validee').length;
+  const non = liste.filter((p) => statutDe(p.id) === 'refusee').length;
+  return { oui, non, restantes: liste.length - oui - non };
+}
+
+function vueReunion() {
+  const liste = propositionsReunion();
+  const { oui, non, restantes } = bilanReunion(liste);
+  const salve = salveCourante();
+  const { portee } = etat.reunion;
+  const imp = etat.reunion.import;
+  const chiffre = (cle, nombre, libelle) => `<span class="bilan bilan--${cle}"><span class="bilan-nombre">${nombre}</span><span class="bilan-libelle">${libelle}</span></span>`;
+
+  const tete = `
+    <header class="page-tete page-tete--scinde reunion-tete">
+      <div>
+        <p class="surtitre">Vote du staff · Salve ${salve} en cours</p>
+        <h1>Réunion</h1>
+      </div>
+      <div class="reunion-actions">
+        <button type="button" class="btn" data-action="ouvrir-import" aria-expanded="${imp.ouvert}"${imp.envoi ? ' disabled' : ''}>${ICONES.plus}<span>Importer</span></button>
+        <button type="button" class="btn" data-action="fermer-reunion">${ICONES.fermer}<span>Fermer</span></button>
+      </div>
+    </header>`;
+
+  const barre = `
+    <div class="reunion-barre">
+      <div class="segment" role="group" aria-label="Propositions affichées">
+        <button type="button" data-action="portee-reunion" data-mode="salve" aria-pressed="${portee === 'salve'}">Salve ${salve} en cours</button>
+        <button type="button" data-action="portee-reunion" data-mode="toutes" aria-pressed="${portee === 'toutes'}">Toutes les non traitées</button>
+      </div>
+      <p class="reunion-bilan" aria-label="${oui} oui, ${non} non, ${restantes} ${restantes > 1 ? 'restantes' : 'restante'}">
+        ${chiffre('oui', oui, 'oui')}${chiffre('non', non, 'non')}${chiffre('restantes', restantes, restantes > 1 ? 'restantes' : 'restante')}
+      </p>
+    </div>`;
+
+  if (!liste.length) {
+    const titre = portee === 'salve' ? `Aucune proposition à voter dans la salve ${salve}.` : 'Aucune proposition à voter.';
+    const texte = portee === 'salve'
+      ? 'Passez à « Toutes les non traitées », ou importez les propositions de la réunion.'
+      : 'Importez les propositions de la réunion pour commencer.';
+    return `<div class="reunion">${tete}${panneauImport()}${barre}${vide(titre, texte)}</div>`;
+  }
+
+  const groupes = grouper(liste).map(([nom, items]) => `
+    <section class="groupe reunion-groupe" aria-labelledby="reunion-${slug(nom)}">
+      <div class="section-tete">
+        <h2 id="reunion-${slug(nom)}">${esc(nom)}</h2>
+        <span class="compte">${items.length}</span>
+      </div>
+      <ul class="votes">${items.map((p) => `<li>${carteVote(p)}</li>`).join('')}</ul>
+    </section>`).join('');
+
+  const texte = texteReunion(liste);
+  const longueur = [...texte].length;
+  const alerte = longueur > LIMITE_DISCORD
+    ? `<p class="alerte-discord">Ce résultat fait ${longueur.toLocaleString('fr-FR')} caractères. Discord limite un message à 2 000 caractères : il faudra le couper en deux messages.</p>`
+    : '';
+  const pied = `
+    <footer class="reunion-pied">
+      <button type="button" class="btn btn--plein btn-copier" data-action="copier-reunion"><span class="btn-copier-repos">Copier le résultat pour Discord</span><span class="btn-copier-fait" aria-hidden="true">Résultat copié</span></button>
+      ${alerte}
+      <details class="reunion-apercu">
+        <summary>Voir le texte qui sera copié</summary>
+        <pre class="reunion-texte">${esc(texte)}</pre>
+      </details>
+    </footer>`;
+
+  return `<div class="reunion">${tete}${panneauImport()}${barre}${groupes}${pied}</div>`;
+}
+
+function carteVote(p) {
+  const statut = statutDe(p.id);
+  const bouton = (cible) => `<button type="button" class="vote-bouton vote-bouton--${VOTES[cible].cle}" data-action="voter" data-id="${esc(p.id)}" data-statut="${cible}" aria-pressed="${statut === cible}" aria-label="${VOTES[cible].aria} : ${esc(p.titre)}"${etat.erreurDecisions ? ' disabled' : ''}>${VOTES[cible].libelle}</button>`;
+  return `
+    <article class="vote${VOTES[statut] ? ` vote--${VOTES[statut].cle}` : ''}">
+      ${bouton('validee')}
+      <div class="vote-corps">
+        <h3 class="vote-titre"><a class="lien-discret" href="${lienFiche(p.id)}">${esc(p.titre)}</a></h3>
+        ${p.article ? `<p class="vote-article mono">${esc(p.article)}</p>` : ''}
+        ${p.resume ? `<p class="vote-resume">${esc(p.resume)}</p>` : ''}
+        <p class="vote-statut">${pastille(statut)}</p>
+      </div>
+      ${bouton('refusee')}
+    </article>`;
+}
+
+// OUI valide, NON refuse : le même envoi à /api/decisions que partout ailleurs sur le site.
+// Un second clic sur le bouton coché annule la décision (même annulation que le bouton « Annuler » du site) :
+// la proposition reprend le statut qu'elle avait avant. Passer de OUI à NON pendant la réunion annule
+// d'abord le premier vote, pour que l'annulation suivante ramène bien au statut d'avant la réunion.
+async function voter(id, statut) {
+  if (etat.enCours || etat.erreurDecisions || !VOTES[statut]) return;
+  const p = trouver(id);
+  if (!p) return;
+  const actuelle = decisionDe(id);
+  const coche = statutDe(id) === statut;
+  const mienne = Boolean(actuelle) && etat.reunion.votes.get(id) === actuelle.date;
+  etat.enCours = id;
+
+  try {
+    if (coche || mienne) {
+      const { decision } = await envoyer({ id, annuler: actuelle.date });
+      if (decision) etat.decisions[id] = decision;
+      else delete etat.decisions[id];
+      etat.reunion.votes.delete(id);
+    }
+    if (!coche && statutDe(id) !== statut) {
+      const decision = await envoyer({ id, statut, commentaire: '', ...(p.manuelle ? { version: p.version } : {}) });
+      etat.decisions[id] = decision;
+      etat.reunion.votes.set(id, decision.date);
+    }
+    const message = coche
+      ? `vote annulé, statut « ${STATUTS[statutDe(id)].libelle} »`
+      : DECISIONS[statut].message;
+    afficherToast(`« ${tronquer(p.titre)} » : ${message}.`, { ton: coche ? '' : statut });
+  } catch (err) {
+    await rechargerDecisions();
+    if (p.manuelle) await rechargerManuelles();
+    // Une décision de départ du registre (reprise de l'ancien site) n'est pas enregistrée : elle ne s'annule pas.
+    const deDepart = coche && err.status === 409 && decisionDe(id)?.date === actuelle?.date;
+    afficherToast(deDepart
+      ? `« ${tronquer(p.titre)} » : cette décision de départ ne s'annule pas. Votez l'inverse, ou changez-la depuis la fiche.`
+      : `Le vote n'a pas été enregistré : ${err.message}.`, { erreur: true });
+  } finally {
+    etat.enCours = null;
+    rendre({ garderPosition: true });
+  }
+}
+
+async function rechargerDecisions() {
+  try {
+    const decisions = await chargerJson('/api/decisions');
+    if (decisions && typeof decisions === 'object') etat.decisions = decisions;
+  } catch {
+    /* les décisions affichées restent celles du dernier chargement */
+  }
+}
+
+// Résultat à coller sur Discord : une ligne par proposition de la liste affichée, groupée par texte.
+function texteReunion(liste) {
+  const { oui, non, restantes } = bilanReunion(liste);
+  const lignes = ['**Résultat du vote staff**'];
+  for (const [nom, items] of grouper(liste)) {
+    lignes.push(`__${echapperDiscord(nom)}__`);
+    for (const p of items) lignes.push(`${VOTES[statutDe(p.id)]?.signe ?? '⬜'} ${echapperDiscord(p.titre)}`);
+  }
+  lignes.push(`Total : ${oui} oui, ${non} non, ${restantes} ${restantes > 1 ? 'restantes' : 'restante'}`);
+  return lignes.join('\n');
+}
+
+async function copierReunion(bouton) {
+  const reussi = await copierTexte(texteReunion(propositionsReunion()));
+  if (!reussi) {
+    afficherToast('La copie a échoué. Ouvrez « Voir le texte qui sera copié » et copiez-le manuellement.', { erreur: true });
+    return;
+  }
+  bouton.classList.add('est-copie');
+  clearTimeout(bouton.minuteur);
+  bouton.minuteur = setTimeout(() => bouton.classList.remove('est-copie'), 2000);
+  afficherToast('Résultat copié, prêt à coller sur Discord.');
+}
+
+/* Réunion : import en lot (texte collé, lu par lireImport de registre.js) */
+
+const EXEMPLE_IMPORT = `# Règlement illégal
+## Titre de la proposition
+Article : 12
+Texte de la proposition, sur une ou plusieurs lignes.
+
+## Autre proposition
+Texte.
+
+# Code pénal
+## Titre
+Texte.`;
+
+function panneauImport() {
+  const imp = etat.reunion.import;
+  if (!imp.ouvert) return '';
+  if (etat.erreurManuelles) {
+    return `
+      <section class="import" aria-labelledby="titre-import">
+        <h2 class="bloc-titre" id="titre-import">Importer des propositions</h2>
+        <p class="bandeau bandeau--erreur" role="alert"><span class="bandeau-titre">${ICONES.alerte}${esc(etat.erreurManuelles)}</span></p>
+      </section>`;
+  }
+  const { html, pret } = retourImport();
+  return `
+    <section class="import" aria-labelledby="titre-import">
+      <h2 class="bloc-titre" id="titre-import">Importer des propositions</h2>
+      <p class="import-aide">Une ligne « # » par texte concerné, une ligne « ## » par proposition, puis « Article : 12 » (facultatif) et le texte. Les propositions sont créées « En attente » dans la salve ${salveCourante()}.</p>
+      <details class="import-format">
+        <summary>Voir le format</summary>
+        <pre>${esc(EXEMPLE_IMPORT)}</pre>
+      </details>
+      <label class="champ-label" for="import-source">Texte à importer</label>
+      <textarea class="champ champ--texte import-zone" id="import-source" name="import" rows="14" autocomplete="off" spellcheck="false" aria-describedby="import-retour"${imp.envoi ? ' readonly' : ''}>${esc(imp.source)}</textarea>
+      <div class="import-retour" id="import-retour" aria-live="polite">${html}</div>
+      <div class="import-actions">
+        <button type="button" class="btn btn--plein" id="import-ajouter" data-action="importer"${pret ? '' : ' disabled'}>${imp.envoi ? 'Ajout en cours…' : 'Ajouter'}</button>
+        <button type="button" class="btn" data-action="fermer-import"${imp.envoi ? ' disabled' : ''}>Fermer l'import</button>
+      </div>
+    </section>`;
+}
+
+// Ce que le panneau dit du texte collé : « X propositions détectées », puis ce qui bloque l'ajout.
+function retourImport() {
+  const imp = etat.reunion.import;
+  const { propositions, problemes, remarques } = lireImport(imp.source, { salve: salveCourante() });
+  const n = propositions.length;
+  const parTexte = new Map();
+  for (const p of propositions) parTexte.set(p.texte, (parTexte.get(p.texte) ?? 0) + 1);
+  const detail = [...parTexte].map(([texte, nombre]) => `${esc(texte)} : ${nombre}`).join(' · ');
+  const liste = (classe, titre, items) => (items.length
+    ? `<div class="${classe}"><p>${titre}</p><ul>${items.map((item) => `<li>${esc(item)}</li>`).join('')}</ul></div>`
+    : '');
+  const html = `
+    <p class="import-compte">${n} ${n > 1 ? 'propositions détectées' : 'proposition détectée'}</p>
+    ${detail ? `<p class="import-detail">${detail}</p>` : ''}
+    ${liste('import-problemes', "À corriger avant d'ajouter :", problemes)}
+    ${liste('import-remarques', n > 0 && !problemes.length ? 'Remarques de format (elles ne bloquent pas l\'ajout) :' : 'Remarques de format :', remarques)}`;
+  return { html, propositions, pret: n > 0 && !problemes.length && !imp.envoi };
+}
+
+// Saisie dans la zone : seul le retour du panneau est redessiné, la zone garde le curseur.
+function majImport() {
+  const retour = document.getElementById('import-retour');
+  if (!retour) return;
+  const { html, pret } = retourImport();
+  retour.innerHTML = html;
+  const bouton = document.getElementById('import-ajouter');
+  if (bouton) bouton.disabled = !pret;
+}
+
+// « Ajouter » : chaque proposition part par le même envoi que le formulaire « Ajouter une proposition »
+// (/api/propositions, action « ajouter »), l'une après l'autre pour garder l'ordre du texte collé.
+async function importerPropositions() {
+  const imp = etat.reunion.import;
+  if (imp.envoi || etat.erreurManuelles) return;
+  const { propositions, pret } = retourImport();
+  if (!pret) return;
+  imp.envoi = true;
+  rendre({ garderPosition: true });
+
+  let ajoutees = 0;
+  let echec = null;
+  for (const proposition of propositions) {
+    try {
+      const { entree } = await envoyerManuelle({ action: 'ajouter', proposition, importee: true });
+      etat.manuelles.set(entree.proposition.id, entree);
+      ajoutees += 1;
+    } catch (err) {
+      echec = err;
+      break;
+    }
+  }
+  if (echec?.status === 409) await rechargerManuelles();
+  assembler();
+  imp.envoi = false;
+
+  const compte = `${ajoutees} ${ajoutees > 1 ? 'propositions ajoutées' : 'proposition ajoutée'}`;
+  if (echec) {
+    // Les propositions déjà ajoutées quittent la zone : relancer « Ajouter » ne crée pas de doublon.
+    const restantes = propositions.slice(ajoutees);
+    imp.source = ecrireImport(restantes);
+    const detail = echec.erreurs?.length ? ` (${echec.erreurs.map((e) => e.message).join(' ')})` : '';
+    afficherToast(`${compte}, puis l'import s'est arrêté à « ${tronquer(restantes[0].titre, 40)} » : ${echec.message}${detail}. Le reste est gardé dans la zone.`, { erreur: true });
+  } else {
+    imp.source = '';
+    imp.ouvert = false;
+    afficherToast(`${compte}, en attente dans la salve ${salveCourante()}.`);
+  }
+  rendre({ garderPosition: true });
 }
 
 /* Ajouter une proposition à la main */
@@ -1289,7 +1612,9 @@ function preparerFormulaire(id) {
   let champs;
   if (reprise) champs = brouillon.champs;
   else champs = id ? champsDepuis(entree?.proposition ?? {}) : champsNeufs();
-  etat.ajout = { cible, version, champs, soumis: false, touches: new Set(), resume: null, erreursServeur: [], envoi: false, repris: Boolean(reprise) };
+  // Proposition importée en lot : elle se modifie avec ses règles allégées (titre et texte concerné obligatoires).
+  const importee = entree?.importee === true;
+  etat.ajout = { cible, version, champs, importee, soumis: false, touches: new Set(), resume: null, erreursServeur: [], envoi: false, repris: Boolean(reprise) };
   return etat.ajout;
 }
 
@@ -1332,6 +1657,7 @@ function vueAjouter(id) {
 function formulaireAjout(ajout) {
   const c = ajout.champs;
   const modification = ajout.cible !== 'nouveau';
+  const complet = !ajout.importee;
   const message = (cle) => `<p class="champ-message" id="message-${slugChamp(cle)}" data-message="${cle}"></p>`;
   const decrit = (cle, aide) => `aria-describedby="${aide ? `aide-${slugChamp(cle)} ` : ''}message-${slugChamp(cle)}"`;
   const etiquette = (cle, libelle, requis) => `<label class="champ-label" for="ajout-${slugChamp(cle)}">${libelle}${requis ? ' <span class="requis" aria-hidden="true">*</span>' : ''}</label>`;
@@ -1368,7 +1694,7 @@ function formulaireAjout(ajout) {
   const bloque = ajout.envoi;
   return `
     <form class="formulaire" id="form-ajout" novalidate>
-      <p class="formulaire-note">Les champs marqués d'un astérisque <span class="requis" aria-hidden="true">*</span> sont obligatoires. La saisie est gardée en brouillon sur cet appareil.</p>
+      <p class="formulaire-note">Les champs marqués d'un astérisque <span class="requis" aria-hidden="true">*</span> sont obligatoires. La saisie est gardée en brouillon sur cet appareil.${complet ? '' : ' Proposition importée en lot : seuls le titre et le texte concerné sont obligatoires.'}</p>
       <div class="resume-erreurs" id="resume-erreurs" tabindex="-1" role="group" aria-labelledby="resume-erreurs-titre" hidden>
         <p class="resume-erreurs-titre" id="resume-erreurs-titre"></p>
         <ul></ul>
@@ -1400,15 +1726,15 @@ function formulaireAjout(ajout) {
 
       <fieldset class="formulaire-groupe">
         <legend>La proposition</legend>
-        ${zone('resume', 'En une phrase', { requis: true, lignes: 2 })}
+        ${zone('resume', 'En une phrase', { requis: complet, lignes: 2 })}
         <div class="champ-groupe" role="group" aria-labelledby="libelle-changements">
-          <p class="champ-label" id="libelle-changements">Ce qui change <span class="requis" aria-hidden="true">*</span></p>
+          <p class="champ-label" id="libelle-changements">Ce qui change${complet ? ' <span class="requis" aria-hidden="true">*</span>' : ''}</p>
           <p class="champ-aide">De 1 à ${CHANGEMENTS_MAX} points concrets.</p>
           <div class="points-saisie">${points}</div>
           ${c.changements.length < CHANGEMENTS_MAX ? `<button type="button" class="btn btn--petit" data-action="ajouter-point">${ICONES.plus}<span>Ajouter un point</span></button>` : ''}
           ${message('changements')}
         </div>
-        ${zone('pourquoi', 'Pourquoi', { requis: true, lignes: 5 })}
+        ${zone('pourquoi', 'Pourquoi', { requis: complet, lignes: 5 })}
       </fieldset>
 
       <fieldset class="formulaire-groupe">
@@ -1448,10 +1774,10 @@ function majFormulaire() {
   if (!ajout || !form) return null;
   // Après un nouveau rendu du formulaire (ajout d'un point…), le récapitulatif du dernier envoi revient.
   if (ajout.resume?.length && !form.querySelector('#resume-erreurs li')) etablirResume(form, ajout.resume);
-  const resultat = validerProposition(versProposition(ajout.champs), { manuelle: true });
+  const resultat = validerProposition(versProposition(ajout.champs), { manuelle: true, importee: ajout.importee });
   afficherMessages(form, resultat);
   const apercu = document.getElementById('apercu-contenu');
-  if (apercu) apercu.innerHTML = apercuFiche(resultat.apercu);
+  if (apercu) apercu.innerHTML = apercuFiche(resultat.apercu && ajout.importee ? { ...resultat.apercu, importee: true } : resultat.apercu);
   return resultat;
 }
 
@@ -1759,7 +2085,7 @@ async function exporterManuelles() {
   const liste = [];
   for (const entree of etat.manuelles.values()) {
     if (estIntegree(entree.proposition.id)) continue;
-    const { proposition } = validerProposition(entree.proposition, { manuelle: true });
+    const { proposition } = validerProposition(entree.proposition, { manuelle: true, importee: entree.importee === true });
     if (proposition) liste.push(formeCanonique(proposition));
   }
   if (!liste.length) {
@@ -1796,7 +2122,11 @@ async function envoyer(donnees) {
     body: JSON.stringify(donnees),
   });
   const corps = await reponse.json().catch(() => null);
-  if (!reponse.ok || !corps) throw new Error(corps?.erreur ?? `erreur ${reponse.status}`);
+  if (!reponse.ok || !corps) {
+    const err = new Error(corps?.erreur ?? `erreur ${reponse.status}`);
+    err.status = reponse.status;
+    throw err;
+  }
   return corps;
 }
 
@@ -2063,6 +2393,24 @@ function surClic(e) {
     changerPoint(1);
   } else if (action === 'copier') {
     copier(el.dataset.id, el);
+  } else if (action === 'voter') {
+    voter(el.dataset.id, el.dataset.statut);
+  } else if (action === 'portee-reunion') {
+    etat.reunion.portee = el.dataset.mode === 'toutes' ? 'toutes' : 'salve';
+    rendre({ garderPosition: true });
+  } else if (action === 'fermer-reunion') {
+    location.hash = etat.avantReunion || '#/';
+  } else if (action === 'copier-reunion') {
+    copierReunion(el);
+  } else if (action === 'ouvrir-import' || action === 'fermer-import') {
+    const imp = etat.reunion.import;
+    if (imp.envoi) return;
+    imp.ouvert = action === 'ouvrir-import' && !imp.ouvert;
+    rendre({ garderPosition: true });
+    if (imp.ouvert) document.getElementById('import-source')?.focus();
+    else document.querySelector('[data-action="ouvrir-import"]')?.focus({ preventScroll: true });
+  } else if (action === 'importer') {
+    importerPropositions();
   } else if (action === 'aide') {
     etat.accueil = true;
     rendre({ garderPosition: true });
@@ -2162,6 +2510,13 @@ function surSaisie(e) {
     if (e.type === 'input') {
       etat.recherche = e.target.value;
       majListeRecap();
+    }
+    return;
+  }
+  if (e.target.id === 'import-source') {
+    if (e.type === 'input') {
+      etat.reunion.import.source = e.target.value;
+      majImport();
     }
     return;
   }

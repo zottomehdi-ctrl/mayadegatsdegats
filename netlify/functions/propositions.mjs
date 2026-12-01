@@ -9,7 +9,9 @@ import { STORE_DECISIONS, STORE_MANUELLES, reponse, versionDe } from "../commun.
 // (assets/registre.js), avec des longueurs limitées et le refus de tout champ inconnu.
 //
 //   GET  /api/propositions  ->  { propositions: [{ proposition, ajouteeLe, modifieeLe }, ...] }
-//   POST /api/propositions  <-  { action: "ajouter", proposition }
+//   POST /api/propositions  <-  { action: "ajouter", proposition, importee }
+//                               (« importee: true », facultatif : import en lot de la vue Réunion ; seuls le
+//                                titre et le texte concerné sont alors obligatoires)
 //                           <-  { action: "modifier", id, version, proposition }   (sans décision prise)
 //                           <-  { action: "supprimer", id, version }               (sans décision prise)
 //                           <-  { action: "restaurer", id, supprimeeLe }           (bouton « Annuler »)
@@ -24,14 +26,19 @@ const CORPS_MAX = 64 * 1024;
 const DELAI_RESTAURATION = 10 * 60 * 1000;
 const CLE_COMPTEUR = "compteur";
 const CHAMPS_REQUETE = {
-  ajouter: ["action", "proposition"],
+  ajouter: ["action", "proposition", "importee"],
   modifier: ["action", "id", "version", "proposition"],
   supprimer: ["action", "id", "version"],
   restaurer: ["action", "id", "supprimeeLe"],
 };
 
 const numeroDe = (id) => Number(id.slice(2));
-const publique = ({ proposition, ajouteeLe, modifieeLe }) => ({ proposition, ajouteeLe, modifieeLe: modifieeLe ?? null });
+const publique = ({ proposition, ajouteeLe, modifieeLe, importee }) => ({
+  proposition,
+  ajouteeLe,
+  modifieeLe: modifieeLe ?? null,
+  ...(importee === true ? { importee: true } : {}),
+});
 
 class Refus extends Error {
   constructor(status, erreur, erreurs) {
@@ -83,7 +90,7 @@ export default async (req) => {
     }
 
     // modifier
-    const proposition = formeCanonique({ ...verifier(corps.proposition, id), id });
+    const proposition = formeCanonique({ ...verifier(corps.proposition, id, entree.importee === true), id });
     const modifiee = { ...entree, proposition, modifieeLe: maintenant };
     await ecrire(store, id, modifiee, lu.etag);
     return reponse({ entree: publique(modifiee) });
@@ -100,7 +107,11 @@ async function ajouter(store, req, corps) {
   if (corps.proposition && typeof corps.proposition === "object" && Object.hasOwn(corps.proposition, "id")) {
     throw new Refus(400, "la proposition contient des erreurs", [{ champ: "id", message: "L'identifiant est attribué automatiquement." }]);
   }
-  const normalisee = verifier(corps.proposition);
+  if (corps.importee !== undefined && typeof corps.importee !== "boolean") {
+    throw new Refus(400, "« importee » doit valoir true ou false");
+  }
+  const importee = corps.importee === true;
+  const normalisee = verifier(corps.proposition, undefined, importee);
 
   const entrees = await purger(store, await lireTout(store));
   if (entrees.filter(([, entree]) => !entree.supprimeeLe).length >= MAX_PROPOSITIONS) {
@@ -113,7 +124,13 @@ async function ajouter(store, req, corps) {
   const maintenant = new Date().toISOString();
   for (let essai = 0; essai < 25; essai++, numero++) {
     const id = `M-${numero}`;
-    const entree = { proposition: formeCanonique({ ...normalisee, id }), ajouteeLe: maintenant, modifieeLe: null, supprimeeLe: null };
+    const entree = {
+      proposition: formeCanonique({ ...normalisee, id }),
+      ajouteeLe: maintenant,
+      modifieeLe: null,
+      supprimeeLe: null,
+      ...(importee ? { importee: true } : {}),
+    };
     const { modified } = await store.setJSON(id, entree, { onlyIfNew: true });
     if (modified) {
       await avancerCompteur(store, numero);
@@ -138,10 +155,11 @@ async function restaurer(store, id, lu, corps) {
   return reponse({ entree: publique(restauree) });
 }
 
-// Mêmes règles que le fichier (assets/registre.js), en mode « ajoutée à la main ».
+// Mêmes règles que le fichier (assets/registre.js), en mode « ajoutée à la main » ; une proposition
+// importée en lot (vue Réunion) n'a d'obligatoire que son titre et son texte concerné.
 // Renvoie la proposition lue (non canonique), sans id : l'id est fixé par le serveur.
-function verifier(brut, id) {
-  const { erreurs, proposition } = validerProposition(brut, { manuelle: true });
+function verifier(brut, id, importee = false) {
+  const { erreurs, proposition } = validerProposition(brut, { manuelle: true, importee });
   if (erreurs.length) {
     throw new Refus(400, "la proposition contient des erreurs", erreurs.map(({ champ, aide }) => ({ champ, message: aide })));
   }
